@@ -1,0 +1,15 @@
+node_modules/
+dist/
+dist-test/
+target/
+target-*/
+release-artifacts/
+*.log
+*.tgz
+.DS_Store
+Thumbs.db
+.env
+.env.*
+plugin/pets/
+plugin/dist/
+plugin/bin/

@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "companion": {
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/dist/daemon/index.js",
+        "--plugin-root",
+        "${PLUGIN_ROOT}",
+        "--data-dir",
+        "${PLUGIN_DATA}"
+      ]
+    }
+  }
+}

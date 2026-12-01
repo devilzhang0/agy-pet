@@ -1,0 +1,18 @@
+{
+  "name": "agy-pet",
+  "displayName": "Antigravity Desktop Pet",
+  "version": "0.2.0",
+  "author": {
+    "name": "devilzhang0",
+    "url": "https://github.com/devilzhang0"
+  },
+  "homepage": "https://github.com/devilzhang0/agy-pet",
+  "repository": "https://github.com/devilzhang0/agy-pet",
+  "description": "Codex-style transparent desktop companion pet & right-pane Pet House MCP App for Antigravity (drag-and-drop Petdex .zip skins, weekly coding report, and persona styles).",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Open the Pet House panel in the side pane",
+    "Switch my desktop pet speech style to snarky",
+    "Check my desktop pet status and weekly achievements"
+  ]
+}

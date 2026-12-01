@@ -1,0 +1,73 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  node-and-e2e:
+    name: Typecheck, Unit & E2E (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate built-in pets
+        run: npm run generate:pets
+
+      - name: Typecheck all workspaces
+        run: npm run typecheck
+
+      - name: Build MCP App and Daemon
+        run: |
+          npm run build:mcp-app
+          npm run build:daemon
+
+      - name: Run daemon unit tests
+        run: npm run test
+
+      - name: Run E2E cold-wake verification
+        run: node ./scripts/verify-e2e.mjs
+
+  rust-check:
+    name: Rust Desktop Check (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: packages/desktop/src-tauri
+
+      - name: Install dependencies and build desktop web assets
+        run: |
+          npm ci
+          npm run build:web --workspace=packages/desktop
+
+      - name: Cargo check desktop host
+        working-directory: packages/desktop/src-tauri
+        run: cargo check --release
