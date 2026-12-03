@@ -84,6 +84,7 @@ export class PetStateMachine {
   private actionableBubble = false;
   private soundCueSeq = 0;
   private soundCueKind: SoundCueKind | null = null;
+  private bubbleLockedUntil = 0;
   private updatedAt = Date.now();
   private revertTimer: NodeJS.Timeout | null = null;
   private readonly profilePath: string;
@@ -102,18 +103,42 @@ export class PetStateMachine {
     this.bubbleText = formatPersonaLine(this.profile.persona, 'idle', { level: this.profile.level });
 
     this.clones = new SubagentCloneManager(() => {
+      if (
+        this.clones.getActiveCount() === 0 &&
+        this.state === 'waiting' &&
+        this.bubbleText.includes('👥')
+      ) {
+        this.state = 'idle';
+        this.bubbleText = formatPersonaLine(this.profile.persona, 'idle', {
+          level: this.profile.level,
+        });
+      }
       this.updatedAt = Date.now();
       this.notifyListeners();
     });
 
     this.transcriptWatcher = new TranscriptTailWatcher({
-      onSubagentDetected: (convId, label) => this.clones.registerSubagent(convId, label ?? 'subagent'),
-      onSubagentSpawned: ({ subagentConversationId, label }) =>
-        this.clones.registerSubagent(subagentConversationId, label),
+      onSubagentDetected: (convId, label) => {
+        this.clones.registerSubagent(convId, label ?? 'subagent');
+        const active = this.clones.getActiveCount();
+        if (this.state === 'idle' && active > 0) {
+          this.transition('waiting', this.formatSwarmSupervisingLine(active), undefined, 'waiting', false, true);
+        }
+      },
+      onSubagentSpawned: ({ subagentConversationId, label, isSwarm }) =>
+        this.clones.registerSubagent(subagentConversationId, label, Boolean(isSwarm)),
+      onSubagentKilled: (label) => this.handleSwarmWorkerKilled(label),
+      onSubagentIdle: (convId) => {
+        this.clones.completeAndMergeClone(convId);
+      },
       onToolStarted: (evt) => this.handleLiveToolStart(evt),
     });
 
-    this.wellness = new WellnessAndPomodoroManager({
+    this.wellness = new WellnessAndPomodoroManager(dataDir, {
+      getSettings: () => ({
+        enabled: this.profile.wellnessReminderEnabled,
+        sedentaryMinutes: this.profile.sedentaryMinutes,
+      }),
       onTick: () => this.notifyListeners(),
       onPomodoroFinished: (mins) => this.onPomodoroCompleted(mins),
       onWellnessReminder: (kind, mins) => this.onWellnessAlert(kind, mins),
@@ -188,7 +213,9 @@ export class PetStateMachine {
   private onWellnessAlert(kind: 'sedentary' | 'late_night', mins: number): void {
     this.emitSound('wellness');
     const line = formatPersonaLine(this.profile.persona, kind, { minutes: mins });
-    this.transition('waving', line, 9000, this.state);
+    // Lock bubble for 10s so regular tool updates don't immediately overwrite the reminder.
+    this.bubbleLockedUntil = Date.now() + 10_000;
+    this.transition('waving', line, 10_000, this.state, false, true);
   }
 
   public controlPomodoro(mode: 'start' | 'stop', customMinutes?: number): PetRuntimeSnapshot {
@@ -265,21 +292,30 @@ export class PetStateMachine {
     revertAfterMs?: number,
     revertTarget: PetAnimationState = 'idle',
     actionable = false,
+    bypassBubbleLock = false,
   ): PetRuntimeSnapshot {
-    if (this.revertTimer) {
+    const bubbleProtected = !bypassBubbleLock && !actionable && Date.now() < this.bubbleLockedUntil;
+    if (this.revertTimer && !bubbleProtected) {
       clearTimeout(this.revertTimer);
       this.revertTimer = null;
     }
     this.state = nextState;
-    this.bubbleText = bubble;
-    this.actionableBubble = actionable;
+    if (!bubbleProtected) {
+      this.bubbleText = bubble;
+      this.actionableBubble = actionable;
+    }
     this.updatedAt = Date.now();
 
-    if (revertAfterMs && revertAfterMs > 0) {
+    if (!bubbleProtected && revertAfterMs && revertAfterMs > 0) {
       this.revertTimer = setTimeout(() => {
         this.revertTimer = null;
+        const activeClones = this.clones.getActiveCount();
+        if (revertTarget === 'idle' && activeClones > 0) {
+          this.transition('waiting', this.formatSwarmSupervisingLine(activeClones), undefined, 'waiting', false, true);
+          return;
+        }
         const idleMsg = formatPersonaLine(this.profile.persona, 'idle', { level: this.profile.level });
-        this.transition(revertTarget, revertTarget === 'idle' ? idleMsg : this.bubbleText, undefined, 'idle', false);
+        this.transition(revertTarget, revertTarget === 'idle' ? idleMsg : this.bubbleText, undefined, 'idle', false, true);
       }, revertAfterMs);
       this.revertTimer.unref();
     }
@@ -292,6 +328,10 @@ export class PetStateMachine {
     const isClone = this.clones.markConversationActivity(evt.conversationId, false);
     if (isClone) {
       this.clones.updateCloneState(evt.conversationId, info.state);
+      const active = this.clones.getActiveCount();
+      if (this.state === 'idle' && active > 0) {
+        this.transition('waiting', this.formatSwarmSupervisingLine(active), undefined, 'waiting', false, true);
+      }
       return;
     }
     const line = formatPersonaLine(this.profile.persona, info.slot, {
@@ -313,30 +353,56 @@ export class PetStateMachine {
       return this.handleCloneHookEvent(convId, event);
     }
 
-    this.wellness.recordCodingActivity({
-      enabled: this.profile.wellnessReminderEnabled,
-      sedentaryMinutes: this.profile.sedentaryMinutes,
-      nowMs: nowOverrideMs,
-    });
-
     const p = this.profile.persona;
     const lv = this.profile.level;
     switch (event.hookEventName) {
       case 'SessionStart':
         this.analytics.recordSessionStart();
-        return this.transition('waving', formatPersonaLine(p, 'session_start', { level: lv }), 4000, 'idle');
+        this.transition('waving', formatPersonaLine(p, 'session_start', { level: lv }), 4000, 'idle');
+        break;
       case 'PreInvocation':
         this.analytics.recordInvocation();
-        return this.transition('running', formatPersonaLine(p, 'thinking', { level: lv }), 45000, 'waiting');
+        this.transition('running', formatPersonaLine(p, 'thinking', { level: lv }), 45000, 'waiting');
+        break;
       case 'PostToolUse':
-        return this.handlePostToolUse(event);
+        this.handlePostToolUse(event);
+        break;
       case 'PostInvocation':
-        return this.transition('running', formatPersonaLine(p, 'post_inv', { level: lv }), 30000, 'idle');
+        this.transition('running', formatPersonaLine(p, 'post_inv', { level: lv }), 30000, 'idle');
+        break;
       case 'Stop':
         if (convId) this.transcriptWatcher.detach(convId);
-        return this.handleStopEvent(event);
+        this.handleStopEvent(event);
+        break;
       default:
-        return this.getSnapshot();
+        break;
+    }
+
+    // Record & evaluate wellness reminders AFTER hook transition so reminders are not
+    // immediately overwritten in the same tick.
+    this.wellness.recordCodingActivity({
+      enabled: this.profile.wellnessReminderEnabled,
+      sedentaryMinutes: this.profile.sedentaryMinutes,
+      nowMs: nowOverrideMs,
+    });
+    return this.getSnapshot();
+  }
+
+  private formatSwarmSupervisingLine(activeCount: number): string {
+    return this.profile.persona === 'silent'
+      ? `👥 x${activeCount}`
+      : `👥 Swarm 分身协同干活中 (${activeCount})...`;
+  }
+
+  private handleSwarmWorkerKilled(label: string): void {
+    const removed = this.clones.removeCloneByLabel(label);
+    if (!removed) return;
+    const remaining = this.clones.getActiveCount();
+    if (remaining === 0 && this.state === 'waiting') {
+      const idleMsg = formatPersonaLine(this.profile.persona, 'idle', { level: this.profile.level });
+      this.transition('idle', idleMsg, undefined, 'idle', false, true);
+    } else if (remaining > 0 && this.state === 'waiting') {
+      this.transition('waiting', this.formatSwarmSupervisingLine(remaining), undefined, 'waiting', false, true);
     }
   }
 
@@ -377,9 +443,9 @@ export class PetStateMachine {
     const toolName = event.toolCall?.name ?? 'tool';
     const info = classifyToolAction(toolName, event.toolCall?.args);
 
-    if (toolName === 'invoke_subagent') {
+    if (toolName === 'invoke_subagent' || (toolName === 'swarm' && event.toolCall?.args?.action === 'add')) {
       const label = sanitizeShortLabel(
-        event.toolCall?.args?.TypeName ?? event.toolCall?.args?.Role ?? 'subagent',
+        event.toolCall?.args?.name ?? event.toolCall?.args?.TypeName ?? event.toolCall?.args?.Role ?? 'subagent',
         12,
       );
       if (event.conversationId) this.transcriptWatcher.drainNow(event.conversationId);
@@ -410,6 +476,15 @@ export class PetStateMachine {
     }
     if (reason === 'USER_CANCELED') {
       return this.transition('waiting', formatPersonaLine(p, 'canceled'), 3500, 'idle');
+    }
+    if (this.clones.hasActiveSwarmWorkers()) {
+      return this.transition(
+        'waiting',
+        this.formatSwarmSupervisingLine(this.clones.getActiveCount()),
+        undefined,
+        'waiting',
+        false,
+      );
     }
     this.profile.totalTasksCompleted += 1;
     this.analytics.recordTaskCompleted(12);

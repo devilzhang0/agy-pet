@@ -2,7 +2,7 @@
   "name": "agy-pet-monorepo",
   "version": "0.2.0",
   "private": true,
-  "description": "Antigravity Desktop Pet Plugin (Codex Petdex compatible, Tauri v2 + MCP App)",
+  "description": "Antigravity Desktop Pet Plugin (Codex Petdex compatible, pure-Rust native host + MCP App)",
   "workspaces": [
     "packages/daemon",
     "packages/desktop",
@@ -13,7 +13,7 @@
     "typecheck": "npm run typecheck --workspaces",
     "build:mcp-app": "npm run build --workspace=packages/mcp-app",
     "build:daemon": "npm run build --workspace=packages/daemon",
-    "build:desktop": "npm run build --workspace=packages/desktop",
+    "build:desktop": "cargo build --release --manifest-path packages/desktop-native/Cargo.toml",
     "build": "npm run generate:pets && npm run build:mcp-app && npm run build:daemon && npm run build:desktop",
     "test": "npm run test --workspace=packages/daemon",
     "install:plugin": "node ./scripts/install-plugin.mjs"

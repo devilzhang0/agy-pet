@@ -2,13 +2,16 @@
 
 [简体中文](./README.zh-CN.md) | **English**
 
-A Codex-style transparent desktop companion & visual **Pet House** MCP App plugin for **Google Antigravity**, built with **TypeScript (Node.js)**, **React**, and **Tauri v2 (Rust)**. Supports **Windows** and **macOS**.
+A Codex-style transparent desktop companion & visual **Pet House** MCP App plugin for **Google Antigravity**, built with **TypeScript (Node.js)**, **React**, and a **pure-Rust zero-WebView2 native desktop host** (`packages/desktop-native`: **1.2 MB** single binary, **~21 MB** private RAM, **<0.4%** CPU, DirectWrite/CoreText full-color Emoji). Supports **Windows** and **macOS**.
 
 ---
 
 ## Features
 
-- **Zero-Interference Architecture**:
+- **Ultra-Light Pure-Rust Native Overlay (Zero WebView2)**:
+  - **1.21 MB** release executable (`1.04 MB` Windows zip archive, zero external DLLs), **~21.7 MB** private RAM, and **<0.4%** idle CPU via cached overlay layers and reusable Win32 `UpdateLayeredWindow` GDI surfaces.
+  - Kernel-level per-pixel alpha click-through, **Per-Monitor DPI Aware V2 (`WM_DPICHANGED`)** multi-monitor crisp scaling, single-instance locking, Job-Object-detached launch (`explorer.exe`), and **lazy tray icons** (shown only while hidden to tray—zero ghost icons).
+- **Zero-Interference Lifecycle Observation**:
   - Observes `SessionStart`, `PreInvocation`, `PostToolUse`, `PostInvocation`, and `Stop` via non-blocking hooks (`<160ms` timeout).
   - Never hooks `PreToolUse`, so permission prompts are never delayed or blocked.
   - Tails `transcript.jsonl` read-only for zero-latency feedback on long-running tools.
@@ -16,12 +19,12 @@ A Codex-style transparent desktop companion & visual **Pet House** MCP App plugi
 - **Visual Pet House Side-Pane MCP App**:
   - Drag-and-drop **Petdex (Codex Pets)** `.zip` skin installer (`192×208` 8-column `v1` 9-row & `v2` 11-row 16-way cursor-gaze sprites, with automatic blank-frame skipping).
   - 7-day coding companion analytics report & 6 unlockable achievements.
-  - 4 speech personas (`Kawaii`, `Geek`, `Snarky`, `Silent`).
-- **Desktop Micro-Productivity**:
-  - **Clickable Completion Bubble + 8-bit Chime**: Plays an optional Web Audio chiptune alert on `Stop`; click the glowing completion bubble to bring the Antigravity window back to the foreground.
-  - **Configurable Pomodoro & Wellness Reminders**: Customize focus duration (`1–180m`) and sedentary reminder threshold (`5–360m`) in Pet House; displays a live circular SVG countdown ring next to the pet plus late-night care prompts.
+  - 4 speech personas (`Kawaii`, `Geek`, `Snarky`, `Silent`), switchable from Pet House or directly from the native right-click menu.
+- **Desktop Micro-Productivity & Native Interactions**:
+  - **Adaptive Full-Color Emoji Bubble + Click-to-Focus**: DirectWrite `GetMetrics()` / CoreText auto-sizes and wraps short and long messages cleanly; plays an optional native 8-bit chiptune alert on `Stop`; click the glowing completion bubble (or **double-click the pet**) to bring Antigravity back to the foreground.
+  - **Configurable Pomodoro & Persistent Wellness Reminders**: Customize focus duration (`1–180m`) and sedentary threshold (`5–360m`) in Pet House; displays a live circular progress ring next to the pet; coding streaks persist across restarts with 30s background checks, 10s alert bubble protection, and late-night (`23:30–04:30`) care prompts.
   - **Active Window Title-Bar Patrol**: Optional mode that perches the pet along the top edge of your active application window, automatically falling back to the taskbar/Dock when maximized.
-- **Native Polish**: Single-instance locking, clean tray icon lifecycle, persisted coordinates & `0.75x/1x/1.25x` scaling, gravity physics, and fullscreen DND auto-hide.
+  - **Native Context Menu**: Switch skins, switch personas, jump back to Antigravity / Pet House, toggle Pomodoro, `0.75x/1x/1.25x` scaling, gravity, title-bar patrol, fullscreen DND, sound, and hide-to-tray.
 
 ---
 
@@ -62,7 +65,7 @@ agy-pet/
 ├── plugin/                  # Antigravity plugin manifest, hooks.json, mcp_config.json, skills
 ├── packages/
 │   ├── daemon/              # MCP server, local SSE state hub (127.0.0.1:19820), transcript watcher
-│   ├── desktop/             # Tauri v2 host (src-tauri/src/platform/{windows,macos}) + React canvas
+│   ├── desktop-native/      # Pure-Rust zero-WebView2 native pet (1.2 MB exe, ~21 MB RAM, DirectWrite / CoreText)
 │   └── mcp-app/             # Single-file visual Pet House MCP App UI
 ├── scripts/                 # Pet generator, local installer, release packager, one-click scripts
 └── .github/workflows/       # CI (Win/Mac checks) & Release (win32-x64, darwin-arm64, darwin-x64)

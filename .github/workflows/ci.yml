@@ -52,22 +52,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-
       - uses: dtolnay/rust-toolchain@stable
 
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: packages/desktop/src-tauri
+          workspaces: packages/desktop-native
 
-      - name: Install dependencies and build desktop web assets
-        run: |
-          npm ci
-          npm run build:web --workspace=packages/desktop
-
-      - name: Cargo check desktop host
-        working-directory: packages/desktop/src-tauri
+      - name: Cargo check native desktop host
+        working-directory: packages/desktop-native
         run: cargo check --release

@@ -6,7 +6,7 @@ import {
 
 const MAX_VISIBLE_CLONES = 3;
 const MERGE_ANIMATION_MS = 2600;
-const STALE_CLONE_MS = 120 * 1000;
+const STALE_CLONE_MS = 5 * 60 * 1000;
 
 interface InternalCloneEntry {
   cloneId: string;
@@ -14,6 +14,7 @@ interface InternalCloneEntry {
   label: string;
   state: PetAnimationState;
   merging: boolean;
+  isSwarm: boolean;
   updatedAt: number;
   cleanupTimer: NodeJS.Timeout | null;
 }
@@ -55,11 +56,11 @@ export class SubagentCloneManager {
     return true;
   }
 
-  public registerSubagent(subagentId: string, label = 'subagent'): void {
+  public registerSubagent(subagentId: string, label = 'subagent', isSwarm = false): void {
     if (!subagentId || subagentId === this.primaryConversationId) return;
     const cleanLabel = label.trim().slice(0, 14) || 'subagent';
     this.knownSubagentIds.set(subagentId, cleanLabel);
-    this.upsertClone(subagentId, 'waving', cleanLabel);
+    this.upsertClone(subagentId, 'waving', cleanLabel, isSwarm);
   }
 
   public updateCloneState(subagentId: string, state: PetAnimationState, label?: string): void {
@@ -79,7 +80,12 @@ export class SubagentCloneManager {
     return null;
   }
 
-  private upsertClone(cloneId: string, state: PetAnimationState, label: string): void {
+  private upsertClone(
+    cloneId: string,
+    state: PetAnimationState,
+    label: string,
+    isSwarm = false,
+  ): void {
     this.evictStale();
     let entry = this.clones.get(cloneId);
     if (!entry) {
@@ -91,6 +97,7 @@ export class SubagentCloneManager {
         label,
         state,
         merging: false,
+        isSwarm,
         updatedAt: Date.now(),
         cleanupTimer: null,
       };
@@ -98,6 +105,7 @@ export class SubagentCloneManager {
     } else if (!entry.merging) {
       entry.state = state;
       entry.label = label || entry.label;
+      if (isSwarm) entry.isSwarm = true;
       entry.updatedAt = Date.now();
     }
     this.scheduleStaleGuard(entry);
@@ -157,6 +165,36 @@ export class SubagentCloneManager {
       if (r2.merged) onDemoMergeBonus(r2.bonusExp, r2.combo);
     }, 4600);
     t2.unref();
+  }
+
+  public getActiveCount(): number {
+    this.evictStale();
+    let count = 0;
+    for (const entry of this.clones.values()) {
+      if (!entry.merging) count += 1;
+    }
+    return count;
+  }
+
+  public hasActiveSwarmWorkers(): boolean {
+    this.evictStale();
+    for (const entry of this.clones.values()) {
+      if (!entry.merging && entry.isSwarm) return true;
+    }
+    return false;
+  }
+
+  public removeCloneByLabel(label: string): boolean {
+    const target = label.trim().toLowerCase();
+    if (!target) return false;
+    let removed = false;
+    for (const [id, entry] of Array.from(this.clones.entries())) {
+      if (entry.label.toLowerCase() === target) {
+        this.removeClone(id);
+        removed = true;
+      }
+    }
+    return removed;
   }
 
   private removeClone(cloneId: string): void {

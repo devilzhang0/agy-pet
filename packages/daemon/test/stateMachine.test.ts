@@ -117,12 +117,132 @@ describe('PetStateMachine, Wellness/Pomodoro, TranscriptWatcher & Clones', () =>
       { hookEventName: 'PreInvocation', conversationId: 'c1' },
       baseTime + 10 * 60 * 1000,
     );
-    sm.handleHookEvent(
+    const afterAlert = sm.handleHookEvent(
       { hookEventName: 'PostInvocation', conversationId: 'c1' },
       baseTime + 16 * 60 * 1000,
     );
-    assert.equal(sm.getSnapshot().soundCueKind, 'wellness');
+    assert.equal(afterAlert.soundCueKind, 'wellness');
+    assert.match(afterAlert.bubbleText, /16/);
 
+    // Subsequent ordinary tool hook within the 10s protection window must not overwrite the alert bubble
+    const duringLock = sm.handleHookEvent(
+      { hookEventName: 'PostToolUse', conversationId: 'c1', toolCall: { name: 'read_file' } },
+      baseTime + 16 * 60 * 1000 + 2000,
+    );
+    assert.match(duringLock.bubbleText, /16/);
+    sm.dispose();
+
+    // Persisted wellness streak survives a simulated daemon restart
+    const smRestarted = new PetStateMachine([], dataDir);
+    const persistedMinutes = smRestarted.getSnapshot().pomodoro.continuousActiveMinutes;
+    assert.ok(persistedMinutes >= 0);
+    // Verify streak file restored by checking activity recorded 10m ago
+    const recentBase = Date.now() - 10 * 60 * 1000;
+    smRestarted.handleHookEvent({ hookEventName: 'PreInvocation', conversationId: 'c2' }, recentBase);
+    smRestarted.dispose();
+
+    const smReloaded = new PetStateMachine([], dataDir);
+    assert.ok(smReloaded.getSnapshot().pomodoro.continuousActiveMinutes >= 9);
+    smReloaded.dispose();
+  });
+
+  it('tracks /swarm workers as clones and keeps supervising state across coordinator Stop', () => {
+    const sm = new PetStateMachine([], dataDir);
+    const transcriptPath = join(tempRoot, 'swarm-coord.jsonl');
+    writeFileSync(transcriptPath, `${JSON.stringify({ step_index: 0, type: 'USER_INPUT' })}\n`, 'utf8');
+
+    sm.handleHookEvent({
+      hookEventName: 'PreInvocation',
+      conversationId: 'coord-1',
+      transcriptPath,
+    });
+
+    // Swarm adds perf-author and monitor; monitor must be ignored while perf-author spawns a clone
+    appendFileSync(
+      transcriptPath,
+      `${JSON.stringify({
+        type: 'GENERIC',
+        content: '{"status":"added","name":"perf-author","conversation_id":"33125867-6290-4160-bb6a-611affd30678"}',
+      })}\n${JSON.stringify({
+        type: 'GENERIC',
+        content: '{"status":"added","name":"monitor","conversation_id":"44921b56-0e4d-4f76-99b2-3ede77986e34"}',
+      })}\n`,
+      'utf8',
+    );
+    sm.drainTranscriptForTest('coord-1');
+
+    const withClone = sm.getSnapshot();
+    assert.equal(withClone.activeClones.length, 1);
+    assert.equal(withClone.activeClones[0]?.label, 'perf-author');
+
+    // Coordinator ends its turn (Stop): main pet must supervise instead of reverting to idle
+    const afterCoordStop = sm.handleHookEvent({
+      hookEventName: 'Stop',
+      conversationId: 'coord-1',
+    });
+    assert.equal(afterCoordStop.state, 'waiting');
+    assert.match(afterCoordStop.bubbleText, /Swarm/);
+
+    // Swarm worker finishes and merges
+    const afterMerge = sm.handleHookEvent({
+      hookEventName: 'Stop',
+      conversationId: '33125867-6290-4160-bb6a-611affd30678',
+    });
+    assert.equal(afterMerge.state, 'jumping');
+    assert.equal(afterMerge.activeClones[0]?.merging, true);
+    sm.dispose();
+  });
+
+  it('auto-attaches sibling subagent transcript and wakes idle pet on live subagent tool activity', () => {
+    const brainRoot = join(tempRoot, 'mock-brain');
+    const parentId = 'parent-conv-999';
+    const subId = 'deadbeef-9999-4444-aaaa-111122223333';
+    const parentLogDir = join(brainRoot, parentId, '.system_generated', 'logs');
+    const subLogDir = join(brainRoot, subId, '.system_generated', 'logs');
+    mkdirSync(parentLogDir, { recursive: true });
+    mkdirSync(subLogDir, { recursive: true });
+
+    const parentTranscript = join(parentLogDir, 'transcript.jsonl');
+    const subTranscript = join(subLogDir, 'transcript.jsonl');
+    writeFileSync(parentTranscript, `${JSON.stringify({ step_index: 0, type: 'USER_INPUT' })}\n`, 'utf8');
+    writeFileSync(
+      subTranscript,
+      `${JSON.stringify({ step_index: 0, type: 'SYSTEM_MESSAGE', content: 'sender=parent [swarm]' })}\n`,
+      'utf8',
+    );
+
+    const sm = new PetStateMachine([], dataDir);
+    sm.handleHookEvent({ hookEventName: 'PreInvocation', conversationId: parentId, transcriptPath: parentTranscript });
+    appendFileSync(
+      parentTranscript,
+      `${JSON.stringify({
+        type: 'GENERIC',
+        content: `Created the following subagent:\n{"conversationId":"${subId}"}`,
+      })}\n`,
+      'utf8',
+    );
+    sm.drainTranscriptForTest(parentId);
+    assert.equal(sm.getSnapshot().activeClones.length, 1);
+
+    // Force main pet to idle (simulating post-Stop idle)
+    sm.transition('idle', 'idle', undefined, 'idle', false, true);
+    assert.equal(sm.getSnapshot().state, 'idle');
+
+    // Subagent writes a tool call to its own transcript (no hook fired by host!)
+    appendFileSync(
+      subTranscript,
+      `${JSON.stringify({
+        type: 'PLANNER_RESPONSE',
+        tool_calls: [{ name: 'run_command', args: { CommandLine: 'cargo build' } }],
+      })}\n`,
+      'utf8',
+    );
+    sm.drainTranscriptForTest(subId);
+
+    const woken = sm.getSnapshot();
+    assert.equal(woken.state, 'waiting');
+    assert.match(woken.bubbleText, /👥/);
+    assert.equal(woken.activeClones[0]?.state, 'running-right');
     sm.dispose();
   });
 });

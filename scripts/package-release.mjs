@@ -8,7 +8,7 @@
  */
 
 import { execFileSync } from 'node:child_process';
-import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -35,26 +35,6 @@ function parseArgs(argv) {
   return opts;
 }
 
-function findWebView2Loader(dir, arch) {
-  if (!existsSync(dir)) return null;
-  const archNeedle = arch === 'arm64' ? 'arm64' : 'x64';
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const full = join(dir, entry.name);
-    if (
-      entry.isFile() &&
-      entry.name.toLowerCase() === 'webview2loader.dll' &&
-      full.toLowerCase().includes(archNeedle)
-    ) {
-      return full;
-    }
-    if (entry.isDirectory()) {
-      const nested = findWebView2Loader(full, arch);
-      if (nested) return nested;
-    }
-  }
-  return null;
-}
-
 function verifyRequiredPaths(paths) {
   for (const { label, fullPath } of paths) {
     if (!existsSync(fullPath)) {
@@ -63,7 +43,7 @@ function verifyRequiredPaths(paths) {
   }
 }
 
-function stagePluginBundle(rootDir, stageDir, releaseDir, isWin, arch) {
+function stagePluginBundle(rootDir, stageDir, releaseDir, isWin) {
   const srcPluginDir = join(rootDir, 'plugin');
   const binName = isWin ? 'agy-pet-desktop.exe' : 'agy-pet-desktop';
   const releaseExe = join(releaseDir, binName);
@@ -88,12 +68,7 @@ function stagePluginBundle(rootDir, stageDir, releaseDir, isWin, arch) {
   const stagedExe = join(stageBinDir, binName);
   cpSync(releaseExe, stagedExe, { force: true });
 
-  if (isWin) {
-    const loader = findWebView2Loader(releaseDir, arch);
-    if (loader) {
-      cpSync(loader, join(stageBinDir, 'WebView2Loader.dll'), { force: true });
-    }
-  } else {
+  if (!isWin) {
     chmodSync(stagedExe, 0o755);
   }
 }
@@ -124,8 +99,7 @@ function main() {
   const opts = parseArgs(process.argv.slice(2));
   const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
   const isWin = opts.platform.startsWith('win32');
-  const arch = opts.platform.endsWith('arm64') ? 'arm64' : 'x64';
-  const targetBase = join(rootDir, 'packages', 'desktop', 'src-tauri', 'target');
+  const targetBase = join(rootDir, 'packages', 'desktop-native', 'target');
   const releaseDir = opts.rustTarget
     ? join(targetBase, opts.rustTarget, 'release')
     : join(targetBase, 'release');
@@ -136,7 +110,7 @@ function main() {
   const ext = isWin ? 'zip' : 'tar.gz';
   const archivePath = join(outDir, `agy-pet-${opts.platform}.${ext}`);
 
-  stagePluginBundle(rootDir, stageDir, releaseDir, isWin, arch);
+  stagePluginBundle(rootDir, stageDir, releaseDir, isWin);
   createArchive(stageDir, archivePath, isWin);
   rmSync(stageDir, { recursive: true, force: true });
   console.log(`Packaged release archive: ${archivePath}`);

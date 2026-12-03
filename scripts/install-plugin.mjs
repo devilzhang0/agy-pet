@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 /**
  * Copies the built plugin bundle (manifest, hooks, MCP config, skills, default pets,
- * daemon bundle, and compiled Tauri desktop binary) into ~/.gemini/config/plugins/agy-pet/.
- * Supports Windows (agy-pet-desktop.exe + WebView2Loader.dll) and macOS (agy-pet-desktop).
+ * daemon bundle, and compiled pure-Rust native desktop binary) into
+ * ~/.gemini/config/plugins/agy-pet/.
+ * Supports Windows (agy-pet-desktop.exe) and macOS (agy-pet-desktop).
  */
 
 import { execFileSync } from 'node:child_process';
-import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,49 +16,50 @@ const IS_WIN = process.platform === 'win32';
 const IS_MAC = process.platform === 'darwin';
 const BIN_NAME = IS_WIN ? 'agy-pet-desktop.exe' : 'agy-pet-desktop';
 
-function findX64WebView2Loader(dir) {
-  if (!existsSync(dir)) return null;
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const full = join(dir, entry.name);
-    if (
-      entry.isFile() &&
-      entry.name.toLowerCase() === 'webview2loader.dll' &&
-      full.toLowerCase().includes(`${process.arch === 'arm64' ? 'arm64' : 'x64'}`)
-    ) {
-      return full;
-    }
-    if (entry.isDirectory()) {
-      const found = findX64WebView2Loader(full);
-      if (found) return found;
-    }
-  }
-  return null;
-}
-
 /** pgrep/pkill exit with status 1 when nothing matched. */
 function isNoMatchExit(err) {
   return typeof err === 'object' && err !== null && err.status === 1;
 }
 
+function sleepMs(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+function removeStaleWebView2Loader(binDir) {
+  const stale = join(binDir, 'WebView2Loader.dll');
+  if (!existsSync(stale)) return;
+  for (let attempt = 1; attempt <= 5; attempt += 1) {
+    try {
+      rmSync(stale, { force: true });
+      console.log(`Removed stale ${stale}`);
+      return;
+    } catch (err) {
+      const code = typeof err === 'object' && err !== null ? err.code : '';
+      if ((code === 'EPERM' || code === 'EBUSY') && attempt < 5) {
+        sleepMs(250);
+        continue;
+      }
+      console.warn(`Warning: could not remove stale ${stale}: ${err instanceof Error ? err.message : String(err)}`);
+      return;
+    }
+  }
+}
+
 function stageReleaseBinary(srcPluginDir, releaseDir) {
+  const binDir = join(srcPluginDir, 'bin');
+  removeStaleWebView2Loader(binDir);
   const releaseExe = join(releaseDir, BIN_NAME);
   if (!existsSync(releaseExe)) {
-    console.warn(`Warning: Tauri binary not found yet at ${releaseExe}`);
+    console.warn(`Warning: Native desktop binary not found yet at ${releaseExe}`);
     return;
   }
-  const binDir = join(srcPluginDir, 'bin');
   mkdirSync(binDir, { recursive: true });
   const stagedExe = join(binDir, BIN_NAME);
   cpSync(releaseExe, stagedExe, { force: true });
-  if (IS_WIN) {
-    const wv2Loader = findX64WebView2Loader(releaseDir);
-    if (wv2Loader) {
-      cpSync(wv2Loader, join(binDir, 'WebView2Loader.dll'), { force: true });
-    }
-  } else {
+  if (!IS_WIN) {
     chmodSync(stagedExe, 0o755);
   }
-  console.log(`Staged Tauri release binary (${BIN_NAME}) into plugin/bin/`);
+  console.log(`Staged native release binary (${BIN_NAME}) into plugin/bin/`);
 }
 
 async function requestDaemonGracefulHide() {
@@ -97,9 +99,11 @@ async function requestGracefulClose(installedExe) {
 function forceKillRunningBinary() {
   try {
     if (IS_WIN) {
-      execFileSync('taskkill.exe', ['/F', '/IM', BIN_NAME], { stdio: 'ignore', windowsHide: true });
+      execFileSync('taskkill.exe', ['/F', '/T', '/IM', BIN_NAME], { stdio: 'ignore', windowsHide: true });
+      sleepMs(300);
     } else if (IS_MAC) {
       execFileSync('pkill', ['-TERM', '-x', BIN_NAME], { stdio: 'ignore' });
+      sleepMs(300);
     }
   } catch (err) {
     // taskkill exits 128 / pkill exits 1 when no running binary holds the file
@@ -112,7 +116,7 @@ function forceKillRunningBinary() {
 const rootDir = join(dirname(fileURLToPath(import.meta.url)), '..');
 const srcPluginDir = join(rootDir, 'plugin');
 const targetPluginDir = join(homedir(), '.gemini', 'config', 'plugins', 'agy-pet');
-const releaseDir = join(rootDir, 'packages', 'desktop', 'src-tauri', 'target', 'release');
+const releaseDir = join(rootDir, 'packages', 'desktop-native', 'target', 'release');
 
 stageReleaseBinary(srcPluginDir, releaseDir);
 
@@ -122,6 +126,7 @@ if (IS_WIN || IS_MAC) {
 }
 
 mkdirSync(targetPluginDir, { recursive: true });
+removeStaleWebView2Loader(join(targetPluginDir, 'bin'));
 cpSync(srcPluginDir, targetPluginDir, { recursive: true, force: true });
 if (!IS_WIN) {
   const installedExe = join(targetPluginDir, 'bin', BIN_NAME);

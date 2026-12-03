@@ -41,21 +41,20 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: packages/desktop/src-tauri
+          workspaces: packages/desktop-native
           key: ${{ matrix.platform }}
 
       - name: Install dependencies
         run: npm ci
 
-      - name: Build pets, MCP App, Daemon and Desktop Web
+      - name: Build pets, MCP App, and Daemon
         run: |
           npm run generate:pets
           npm run build:mcp-app
           npm run build:daemon
-          npm run build:web --workspace=packages/desktop
 
-      - name: Build Tauri desktop binary
-        working-directory: packages/desktop/src-tauri
+      - name: Build native desktop binary
+        working-directory: packages/desktop-native
         run: cargo build --release --target ${{ matrix.rust_target }}
 
       - name: Package plugin release archive
